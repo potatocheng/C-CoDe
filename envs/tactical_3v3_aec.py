@@ -128,6 +128,7 @@ class Tactical3v3AECEnv(AECEnv):
         self.truncations = {agent: False for agent in self.possible_agents}
         self.last_action_result = None
         self.agent_selection = self.state.current_agent
+        self._sync_visible_current_agent()
         self._refresh_infos()
 
     def observe(self, agent: str) -> dict[str, dict[str, np.ndarray] | np.ndarray]:
@@ -170,13 +171,13 @@ class Tactical3v3AECEnv(AECEnv):
             self._was_dead_step(action)
             if not self.agents:
                 self.agent_selection = None
-                self.state.current_agent = None
+            self._sync_visible_current_agent()
             self._refresh_infos()
             return
-        if self.state.current_agent is None:
+        if self.agent_selection is None:
             return
 
-        agent = self.state.current_agent
+        agent = self.agent_selection
         self.agent_selection = agent
         self._cumulative_rewards[agent] = 0.0
         self._clear_rewards()
@@ -187,26 +188,29 @@ class Tactical3v3AECEnv(AECEnv):
         result = apply_action(self.state, agent, semantic_action, self.config)
         self.last_action_result = result
         for unit_id, reward in result.rewards.items():
-            self.rewards[unit_id] += reward
+            if unit_id in self.rewards:
+                self.rewards[unit_id] += reward
 
         self._sync_dead_units()
+        next_agent = advance_to_next_live_agent(self.state)
+        self.agent_selection = next_agent
+        self._sync_visible_current_agent()
         terminated, truncated = resolve_outcome(self.state, self.config)
         if terminated:
             apply_terminal_rewards(self.rewards, self.state, self.config)
             for unit_id in self.agents:
                 self.terminations[unit_id] = True
-            self.state.current_agent = None
+            self.agent_selection = None
             self._deads_step_first()
         elif truncated:
             for unit_id in self.agents:
                 self.truncations[unit_id] = True
-            self.state.current_agent = None
+            self.agent_selection = None
             self._deads_step_first()
         else:
-            next_agent = advance_to_next_live_agent(self.state)
-            self.agent_selection = next_agent
             self._deads_step_first()
 
+        self._sync_visible_current_agent()
         self._refresh_infos()
         self._accumulate_rewards()
 
@@ -240,6 +244,11 @@ class Tactical3v3AECEnv(AECEnv):
             if not unit.alive:
                 self.terminations[unit_id] = True
 
+    def _sync_visible_current_agent(self) -> None:
+        if self.state is None:
+            return
+        self.state.current_agent = self.agent_selection
+
     def _refresh_infos(self) -> None:
         self.infos = {}
         for agent in self.agents:
@@ -252,5 +261,5 @@ class Tactical3v3AECEnv(AECEnv):
                 "outcome": None if self.state is None else self.state.outcome,
                 "turn_count": None if self.state is None else self.state.turn_count,
                 "step_count": None if self.state is None else self.state.step_count,
-                "current_agent": None if self.state is None else self.state.current_agent,
+                "current_agent": self.agent_selection,
             }

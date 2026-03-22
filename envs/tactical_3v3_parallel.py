@@ -124,7 +124,7 @@ class Tactical3v3ParallelEnv(ParallelEnv):
         del options
         self.np_random, _ = seeding.np_random(seed)
         self.state = build_game_state(self.config)
-        self._set_active_agents()
+        self._sync_live_agents()
         self.rewards = {agent: 0.0 for agent in self.possible_agents}
         self.terminations = {agent: False for agent in self.possible_agents}
         self.truncations = {agent: False for agent in self.possible_agents}
@@ -162,6 +162,7 @@ class Tactical3v3ParallelEnv(ParallelEnv):
         if not self.agents or self.state.current_agent is None:
             return {}, self.rewards, self.terminations, self.truncations, self.infos
 
+        active_agents = self.agents[:]
         actor = self.state.current_agent
         action_index = actions.get(actor, 0)
         semantic_action = decode_discrete_action(action_index, self.possible_agents)
@@ -172,26 +173,31 @@ class Tactical3v3ParallelEnv(ParallelEnv):
             self.rewards[unit_id] += reward
 
         self._sync_dead_units()
+        advance_to_next_live_agent(self.state)
         terminated, truncated = resolve_outcome(self.state, self.config)
         if terminated:
             apply_terminal_rewards(self.rewards, self.state, self.config)
-            self.terminations = {agent: True for agent in self.possible_agents}
+            self.terminations = {
+                agent: self.terminations.get(agent, False) or (agent in active_agents)
+                for agent in self.possible_agents
+            }
             self.state.current_agent = None
             self.agents = []
         elif truncated:
-            self.truncations = {agent: True for agent in self.possible_agents}
+            self.truncations = {
+                agent: (agent in active_agents) for agent in self.possible_agents
+            }
             self.state.current_agent = None
             self.agents = []
         else:
-            advance_to_next_live_agent(self.state)
-            self._set_active_agents()
+            self._sync_live_agents()
 
         self._refresh_infos()
-        observations = {agent: self.observe(agent) for agent in self.agents}
-        rewards = {agent: self.rewards[agent] for agent in self.possible_agents}
-        terminations = {agent: self.terminations[agent] for agent in self.possible_agents}
-        truncations = {agent: self.truncations[agent] for agent in self.possible_agents}
-        infos = {agent: self.infos[agent] for agent in self.possible_agents}
+        observations = {agent: self.observe(agent) for agent in active_agents}
+        rewards = {agent: self.rewards[agent] for agent in active_agents}
+        terminations = {agent: self.terminations[agent] for agent in active_agents}
+        truncations = {agent: self.truncations[agent] for agent in active_agents}
+        infos = {agent: self.infos[agent] for agent in active_agents}
         return observations, rewards, terminations, truncations, infos
 
     def render(self):
@@ -224,13 +230,18 @@ class Tactical3v3ParallelEnv(ParallelEnv):
             if not unit.alive:
                 self.terminations[unit_id] = True
 
-    def _set_active_agents(self) -> None:
-        if self.state is None or self.state.current_agent is None:
+    def _sync_live_agents(self) -> None:
+        if self.state is None:
             self.agents = []
             return
 
-        current_agent = self.state.current_agent
-        self.agents = [current_agent] if is_unit_alive(self.state, current_agent) else []
+        self.agents = [
+            agent
+            for agent in self.possible_agents
+            if is_unit_alive(self.state, agent)
+            and not self.terminations.get(agent, False)
+            and not self.truncations.get(agent, False)
+        ]
 
     def _refresh_infos(self) -> None:
         self.infos = {}

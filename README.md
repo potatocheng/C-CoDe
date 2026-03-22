@@ -121,7 +121,7 @@ python scripts/train_stub.py --env-mode parallel --episodes 5
 ## 运行测试
 
 ```bash
-pytest -q
+.venv\Scripts\python.exe -m pytest -q
 ```
 
 ## 后续可扩展方向
