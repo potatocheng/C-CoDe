@@ -22,8 +22,8 @@ class EnvironmentConfig:
     vision_range: int = 2
     units_per_camp: int = 3
     camps: tuple[str, str] = ("blue", "red")
-    base_hp: int = 10
-    attack_range: int = 1
+    base_hp: int = 3
+    attack_range: int = 3
     attack_damage: int = 3
     move_range: int = 1
     invalid_action_penalty: float = -0.1
@@ -33,12 +33,12 @@ class EnvironmentConfig:
     blocked_tiles: tuple[tuple[int, int], ...] = ((3, 2), (3, 3), (3, 4))
     initial_positions: dict[str, tuple[int, int]] = field(
         default_factory=lambda: {
-            "blue_0": (1, 1),
-            "blue_1": (1, 3),
-            "blue_2": (1, 5),
-            "red_0": (5, 1),
-            "red_1": (5, 3),
-            "red_2": (5, 5),
+            "blue_0": (2, 1),
+            "blue_1": (2, 3),
+            "blue_2": (2, 5),
+            "red_0": (4, 1),
+            "red_1": (4, 3),
+            "red_2": (4, 5),
         }
     )
 

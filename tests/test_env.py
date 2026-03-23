@@ -263,7 +263,17 @@ def test_move_into_occupied_tile_is_illegal() -> None:
 
 
 def test_legal_move_updates_position() -> None:
-    env = Tactical3v3AECEnv()
+    config = EnvironmentConfig(
+        initial_positions={
+            "blue_0": (1, 1),
+            "blue_1": (1, 3),
+            "blue_2": (1, 5),
+            "red_0": (5, 1),
+            "red_1": (5, 3),
+            "red_2": (5, 5),
+        }
+    )
+    env = Tactical3v3AECEnv(config=config)
     env.reset(seed=0)
 
     env.step(move_action("right"))
@@ -288,7 +298,18 @@ def test_attacking_friendly_target_is_illegal() -> None:
 
 
 def test_out_of_range_attack_is_illegal() -> None:
-    env = Tactical3v3AECEnv()
+    config = EnvironmentConfig(
+        attack_range=1,
+        initial_positions={
+            "blue_0": (1, 1),
+            "blue_1": (1, 3),
+            "blue_2": (1, 5),
+            "red_0": (5, 1),
+            "red_1": (5, 3),
+            "red_2": (5, 5),
+        },
+    )
+    env = Tactical3v3AECEnv(config=config)
     env.reset(seed=0)
 
     env.step(attack_action(env, "red_0"))
@@ -391,6 +412,7 @@ def test_max_turns_truncates_without_extra_step() -> None:
 
 def test_action_mask_marks_only_stay_legal_when_all_other_actions_invalid() -> None:
     config = EnvironmentConfig(
+        attack_range=1,
         blocked_tiles=((1, 0),),
         initial_positions={
             "blue_0": (0, 0),
@@ -406,6 +428,60 @@ def test_action_mask_marks_only_stay_legal_when_all_other_actions_invalid() -> N
     mask = env.action_mask("blue_0")
     assert mask.tolist() == [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     assert not np.any(env.action_mask("blue_1"))
+
+
+def test_dead_agent_prune_keeps_public_dict_keys_aligned_with_agents() -> None:
+    config = EnvironmentConfig(
+        base_hp=1,
+        attack_damage=1,
+        initial_positions={
+            "blue_0": (1, 1),
+            "blue_1": (0, 0),
+            "blue_2": (0, 2),
+            "red_0": (2, 1),
+            "red_1": (6, 6),
+            "red_2": (6, 4),
+        },
+    )
+    env = Tactical3v3AECEnv(config=config)
+    env.reset(seed=0)
+
+    env.step(attack_action(env, "red_0"))
+    env.step(None)
+    env.step(0)
+
+    assert set(env.agents) == set(env.rewards)
+    assert set(env.agents) == set(env.terminations)
+    assert set(env.agents) == set(env.truncations)
+    assert set(env.agents) == set(env.infos)
+    assert "red_0" not in env.terminations
+
+
+def test_terminal_kill_applies_rewards_without_crashing_after_prior_prune() -> None:
+    config = EnvironmentConfig(
+        base_hp=1,
+        attack_damage=1,
+        initial_positions={
+            "blue_0": (1, 1),
+            "blue_1": (1, 3),
+            "blue_2": (0, 5),
+            "red_0": (2, 1),
+            "red_1": (5, 3),
+            "red_2": (2, 3),
+        },
+    )
+    env = Tactical3v3AECEnv(config=config)
+    env.reset(seed=0)
+    env.state.units["red_1"] = replace(env.state.units["red_1"], hp=0, alive=False)
+
+    env.step(attack_action(env, "red_0"))
+    env.step(None)
+    env.step(None)
+    env.step(attack_action(env, "red_2"))
+
+    assert env.state is not None
+    assert env.state.outcome == "blue_win"
+    assert env.rewards["blue_1"] >= env.config.kill_reward + env.config.win_reward
 
 
 def test_action_mask_matches_handcrafted_mixed_state() -> None:

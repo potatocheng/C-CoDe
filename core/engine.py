@@ -379,7 +379,7 @@ def apply_terminal_rewards(
         return rewards
 
     for unit_id, unit in state.units.items():
-        if unit.camp == state.winner:
+        if unit_id in rewards and unit.camp == state.winner:
             rewards[unit_id] += config.win_reward
     return rewards
 

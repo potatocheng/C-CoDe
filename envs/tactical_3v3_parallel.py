@@ -28,8 +28,9 @@ from core.engine import (
 def parallel_env(
     config: EnvironmentConfig | None = None,
     render_mode: str | None = None,
+    verbose: bool = False,
 ) -> "Tactical3v3ParallelEnv":
-    return Tactical3v3ParallelEnv(config=config, render_mode=render_mode)
+    return Tactical3v3ParallelEnv(config=config, render_mode=render_mode, verbose=verbose)
 
 
 class Tactical3v3ParallelEnv(ParallelEnv):
@@ -49,9 +50,11 @@ class Tactical3v3ParallelEnv(ParallelEnv):
         self,
         config: EnvironmentConfig | None = None,
         render_mode: str | None = None,
+        verbose: bool = False,
     ):
         self.config = config or EnvironmentConfig()
         self.render_mode = render_mode
+        self.verbose = verbose
         self.possible_agents = ordered_unit_ids(self.config)
         self.agents: list[str] = []
         self.state = None
@@ -124,11 +127,11 @@ class Tactical3v3ParallelEnv(ParallelEnv):
         del options
         self.np_random, _ = seeding.np_random(seed)
         self.state = build_game_state(self.config)
-        self._sync_live_agents()
         self.rewards = {agent: 0.0 for agent in self.possible_agents}
         self.terminations = {agent: False for agent in self.possible_agents}
         self.truncations = {agent: False for agent in self.possible_agents}
         self.last_action_result = None
+        self._sync_live_agents()
         self._refresh_infos()
         observations = {agent: self.observe(agent) for agent in self.agents}
         infos = {agent: self.infos[agent] for agent in self.agents}
@@ -165,6 +168,7 @@ class Tactical3v3ParallelEnv(ParallelEnv):
         active_agents = self.agents[:]
         actor = self.state.current_agent
         action_index = actions.get(actor, 0)
+        previous_hp = {unit_id: unit.hp for unit_id, unit in self.state.units.items()}
         semantic_action = decode_discrete_action(action_index, self.possible_agents)
         result = apply_action(self.state, actor, semantic_action, self.config)
         self.last_action_result = result
@@ -198,6 +202,8 @@ class Tactical3v3ParallelEnv(ParallelEnv):
         terminations = {agent: self.terminations[agent] for agent in active_agents}
         truncations = {agent: self.truncations[agent] for agent in active_agents}
         infos = {agent: self.infos[agent] for agent in active_agents}
+        if self.verbose:
+            self._log_step(actor, action_index, previous_hp, terminated, truncated)
         return observations, rewards, terminations, truncations, infos
 
     def render(self):
@@ -257,3 +263,58 @@ class Tactical3v3ParallelEnv(ParallelEnv):
                 "step_count": None if self.state is None else self.state.step_count,
                 "current_agent": None if self.state is None else self.state.current_agent,
             }
+
+    def _log_step(
+        self,
+        agent: str,
+        action_index: int,
+        previous_hp: dict[str, int],
+        terminated: bool,
+        truncated: bool,
+    ) -> None:
+        if self.state is None or self.last_action_result is None:
+            return
+
+        hp_changes = []
+        for unit_id, previous_value in previous_hp.items():
+            current_value = self.state.units[unit_id].hp
+            if previous_value != current_value:
+                hp_changes.append(f"{unit_id}:{previous_value}->{current_value}")
+        hp_summary = ", ".join(hp_changes) if hp_changes else "-"
+        kills = ",".join(self.last_action_result.killed_units) or "-"
+        terminal_reason = self._terminal_reason(terminated, truncated)
+        print(
+            "[turn={turn} step={step}] actor={actor} action={action} "
+            "legal={legal} invalid_reason={invalid} hp_changes={hp_changes} "
+            "kills={kills} next={next_agent} terminal={terminal}".format(
+                turn=self.state.turn_count,
+                step=self.state.step_count,
+                actor=agent,
+                action=self._describe_action(action_index),
+                legal=self.last_action_result.legal,
+                invalid=self.last_action_result.invalid_reason or "-",
+                hp_changes=hp_summary,
+                kills=kills,
+                next_agent=self.state.current_agent or "-",
+                terminal=terminal_reason,
+            )
+        )
+
+    def _describe_action(self, action_index: int) -> str:
+        semantic_action = decode_discrete_action(action_index, self.possible_agents)
+        if semantic_action.action_type.value == "stay":
+            return f"{action_index}:stay"
+        if semantic_action.direction is not None:
+            return f"{action_index}:move_{semantic_action.direction.value}"
+        if semantic_action.target_id is not None:
+            return f"{action_index}:attack_{semantic_action.target_id}"
+        return str(action_index)
+
+    def _terminal_reason(self, terminated: bool, truncated: bool) -> str:
+        if self.state is None:
+            return "-"
+        if terminated:
+            return self.state.outcome
+        if truncated:
+            return "max_turns"
+        return "-"

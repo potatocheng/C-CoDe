@@ -5,8 +5,8 @@
   "vision_range": 2,
   "units_per_camp": 3,
   "camps": ["blue", "red"],
-  "base_hp": 10,
-  "attack_range": 1,
+  "base_hp": 3,
+  "attack_range": 3,
   "attack_damage": 3,
   "move_range": 1,
   "invalid_action_penalty": -0.1,
@@ -14,11 +14,11 @@
   "win_reward": 5.0,
   "blocked_tiles": [[3, 2], [3, 3], [3, 4]],
   "initial_positions": {
-    "blue_0": [1, 1],
-    "blue_1": [1, 3],
-    "blue_2": [1, 5],
-    "red_0": [5, 1],
-    "red_1": [5, 3],
-    "red_2": [5, 5]
+    "blue_0": [2, 1],
+    "blue_1": [2, 3],
+    "blue_2": [2, 5],
+    "red_0": [4, 1],
+    "red_1": [4, 3],
+    "red_2": [4, 5]
   }
 }

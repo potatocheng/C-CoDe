@@ -28,8 +28,9 @@ from core.engine import (
 def env(
     config: EnvironmentConfig | None = None,
     render_mode: str | None = None,
+    verbose: bool = False,
 ) -> "Tactical3v3AECEnv":
-    return Tactical3v3AECEnv(config=config, render_mode=render_mode)
+    return Tactical3v3AECEnv(config=config, render_mode=render_mode, verbose=verbose)
 
 
 class Tactical3v3AECEnv(AECEnv):
@@ -49,10 +50,12 @@ class Tactical3v3AECEnv(AECEnv):
         self,
         config: EnvironmentConfig | None = None,
         render_mode: str | None = None,
+        verbose: bool = False,
     ):
         super().__init__()
         self.config = config or EnvironmentConfig()
         self.render_mode = render_mode
+        self.verbose = verbose
         self.possible_agents = ordered_unit_ids(self.config)
         self.agents: list[str] = []
         self.state = None
@@ -181,6 +184,7 @@ class Tactical3v3AECEnv(AECEnv):
         self.agent_selection = agent
         self._cumulative_rewards[agent] = 0.0
         self._clear_rewards()
+        previous_hp = {unit_id: unit.hp for unit_id, unit in self.state.units.items()}
 
         if action is None:
             action = 0
@@ -200,12 +204,10 @@ class Tactical3v3AECEnv(AECEnv):
             apply_terminal_rewards(self.rewards, self.state, self.config)
             for unit_id in self.agents:
                 self.terminations[unit_id] = True
-            self.agent_selection = None
             self._deads_step_first()
         elif truncated:
             for unit_id in self.agents:
                 self.truncations[unit_id] = True
-            self.agent_selection = None
             self._deads_step_first()
         else:
             self._deads_step_first()
@@ -213,6 +215,8 @@ class Tactical3v3AECEnv(AECEnv):
         self._sync_visible_current_agent()
         self._refresh_infos()
         self._accumulate_rewards()
+        if self.verbose:
+            self._log_step(agent, action, previous_hp, terminated, truncated)
 
     def render(self) -> str | None:
         """Render a small ASCII board with blocked tiles and living units."""
@@ -241,7 +245,7 @@ class Tactical3v3AECEnv(AECEnv):
 
     def _sync_dead_units(self) -> None:
         for unit_id, unit in self.state.units.items():
-            if not unit.alive:
+            if not unit.alive and unit_id in self.terminations:
                 self.terminations[unit_id] = True
 
     def _sync_visible_current_agent(self) -> None:
@@ -263,3 +267,58 @@ class Tactical3v3AECEnv(AECEnv):
                 "step_count": None if self.state is None else self.state.step_count,
                 "current_agent": self.agent_selection,
             }
+
+    def _log_step(
+        self,
+        agent: str,
+        action_index: int,
+        previous_hp: dict[str, int],
+        terminated: bool,
+        truncated: bool,
+    ) -> None:
+        if self.state is None or self.last_action_result is None:
+            return
+
+        hp_changes = []
+        for unit_id, previous_value in previous_hp.items():
+            current_value = self.state.units[unit_id].hp
+            if previous_value != current_value:
+                hp_changes.append(f"{unit_id}:{previous_value}->{current_value}")
+        hp_summary = ", ".join(hp_changes) if hp_changes else "-"
+        kills = ",".join(self.last_action_result.killed_units) or "-"
+        terminal_reason = self._terminal_reason(terminated, truncated)
+        print(
+            "[turn={turn} step={step}] actor={actor} action={action} "
+            "legal={legal} invalid_reason={invalid} hp_changes={hp_changes} "
+            "kills={kills} next={next_agent} terminal={terminal}".format(
+                turn=self.state.turn_count,
+                step=self.state.step_count,
+                actor=agent,
+                action=self._describe_action(action_index),
+                legal=self.last_action_result.legal,
+                invalid=self.last_action_result.invalid_reason or "-",
+                hp_changes=hp_summary,
+                kills=kills,
+                next_agent=self.agent_selection or "-",
+                terminal=terminal_reason,
+            )
+        )
+
+    def _describe_action(self, action_index: int) -> str:
+        semantic_action = decode_discrete_action(action_index, self.possible_agents)
+        if semantic_action.action_type.value == "stay":
+            return f"{action_index}:stay"
+        if semantic_action.direction is not None:
+            return f"{action_index}:move_{semantic_action.direction.value}"
+        if semantic_action.target_id is not None:
+            return f"{action_index}:attack_{semantic_action.target_id}"
+        return str(action_index)
+
+    def _terminal_reason(self, terminated: bool, truncated: bool) -> str:
+        if self.state is None:
+            return "-"
+        if terminated:
+            return self.state.outcome
+        if truncated:
+            return "max_turns"
+        return "-"
